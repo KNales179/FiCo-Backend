@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser'
 import rateLimit from 'express-rate-limit'
 import { notFound, errorHandler } from './middleware/errorMiddleware.js'
 import { requestLogger } from './middleware/requestLogger.js'
+import { requireTrustedOrigin, stripMongoOperators } from './middleware/requestGuards.js'
 import authRoutes from './routes/authRoutes.js'
 import spaceRoutes from './routes/spaceRoutes.js'
 import adminRoutes from './routes/adminRoutes.js'
@@ -44,7 +45,7 @@ app.use(
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true)
       }
-      callback(new Error('Not allowed by CORS'))
+      callback(Object.assign(new Error('Not allowed by CORS'), { status: 403 }))
     },
     credentials: true,
     // The app reads the server's clock from this, so edit times don't
@@ -58,9 +59,12 @@ app.use((_req, res, next) => {
   next()
 })
 
+// JSON only: the app never posts HTML forms, and refusing form bodies
+// closes the easiest way for another website to forge a request.
 app.use(express.json({ limit: '1mb' }))
-app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 app.use(cookieParser())
+app.use(requireTrustedOrigin(allowedOrigins))
+app.use(stripMongoOperators)
 
 // Broad safety net on top of the tighter per-route limiters.
 app.use(

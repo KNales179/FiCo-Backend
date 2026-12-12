@@ -10,6 +10,8 @@ export const notFound = (req: Request, res: Response) => {
 
 interface MongoLikeError extends Error {
   name: string
+  /** Set by body-parser (bad JSON, too large) and our CORS check. */
+  status?: number
   code?: number
   errors?: Record<string, unknown>
   keyValue?: Record<string, unknown>
@@ -21,6 +23,16 @@ export const errorHandler = (
   res: Response,
   _next: NextFunction,
 ) => {
+  // A refusal with a known status — another website's request (CORS), a
+  // malformed or too-large body. The client's fault, not a server fault, so
+  // no admin alert (otherwise anyone could flood the alerts).
+  if (typeof error.status === 'number' && error.status >= 400 && error.status < 500) {
+    return res.status(error.status).json({
+      success: false,
+      message: error.status === 403 ? 'Request blocked' : error.status === 413 ? 'That request is too large' : 'Malformed request',
+    })
+  }
+
   // Mongoose schema validation.
   if (error.name === 'ValidationError') {
     return res.status(400).json({

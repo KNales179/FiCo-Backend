@@ -160,7 +160,7 @@ export const updateItemProfile = async (
       message: 'Item updated',
       profile: {
         ...serialize(profile),
-        category: await categoryNameById(profile.categoryId),
+        category: await categoryNameById(profile.categoryId, profile.spaceId),
       },
     })
   } catch (error) {

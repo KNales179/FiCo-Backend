@@ -33,13 +33,18 @@ export const seedDefaultCategories = async (
   )
 }
 
-/** Resolve a category id to its current name (for snapshotting onto records). */
+/**
+ * Resolve a category id to its current name (for snapshotting onto records).
+ * Only categories of this Finance count: another Finance's id gives null, so
+ * nobody can read (or borrow) another Finance's categories.
+ */
 export const categoryNameById = async (
   categoryId: mongoose.Types.ObjectId | string | null | undefined,
+  spaceId: mongoose.Types.ObjectId | string,
 ): Promise<string | null> => {
   if (!categoryId || !mongoose.Types.ObjectId.isValid(String(categoryId))) {
     return null
   }
-  const category = await Category.findById(categoryId)
+  const category = await Category.findOne({ _id: categoryId, spaceId })
   return category?.name ?? null
 }

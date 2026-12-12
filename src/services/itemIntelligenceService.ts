@@ -52,7 +52,7 @@ export const suggestForName = async (
       purchasedAt: -1,
     }),
     PriceHistory.countDocuments({ itemProfileId: profile._id }),
-    categoryNameById(profile.categoryId),
+    categoryNameById(profile.categoryId, spaceId),
   ])
 
   return {

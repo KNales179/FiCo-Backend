@@ -37,13 +37,6 @@ export const registerSchema = z.object({
     message: 'You must agree to the Terms & Conditions',
   }),
 
-  // Fico is invite-only for now: a one-time code from a Fico admin.
-  inviteCode: z
-    .string({ message: 'Enter your invite code' })
-    .trim()
-    .min(1, 'Enter your invite code')
-    .max(40, 'That doesn’t look like an invite code'),
-
   deviceId: deviceIdSchema,
 })
 
@@ -51,11 +44,14 @@ export const loginSchema = z.object({
   identifier: z
     .string()
     .trim()
-    .min(1, 'Username or email is required'),
+    .min(1, 'Username or email is required')
+    .max(100),
 
+  // Capped so nobody can make the server hash megabytes of "password".
   password: z
     .string()
-    .min(1, 'Password is required'),
+    .min(1, 'Password is required')
+    .max(128),
 
   deviceId: deviceIdSchema,
 })
@@ -125,7 +121,7 @@ export const deleteAccountSchema = z.object({
 })
 
 export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
+  currentPassword: z.string().min(1, 'Current password is required').max(128),
 
   newPassword: z
     .string()
@@ -147,7 +143,7 @@ export const confirmTwoFactorSetupSchema = z.object({
 
 /** Turning 2FA back off needs both factors that are already on the account. */
 export const disableTwoFactorSchema = z.object({
-  password: z.string().min(1, 'Password is required'),
+  password: z.string().min(1, 'Password is required').max(128),
   code: z.string().trim().min(1).max(20),
 })
 
@@ -183,8 +179,6 @@ export const googleAuthSchema = z.object({
   // Shown beside the Google button ("By continuing you agree to…") — only
   // needed when this creates a brand-new account.
   termsAccepted: z.boolean().optional(),
-  // Only needed when this creates a brand-new account (Fico is invite-only).
-  inviteCode: z.string().trim().max(40).optional(),
   deviceId: deviceIdSchema,
 })
 

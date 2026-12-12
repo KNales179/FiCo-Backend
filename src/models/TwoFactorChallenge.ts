@@ -13,6 +13,8 @@ export interface ITwoFactorChallenge extends Document {
   deviceId?: string
   userAgent?: string | null
   expiresAt: Date
+  /** Wrong codes entered so far on this attempt. */
+  attempts: number
   createdAt: Date
 }
 
@@ -37,6 +39,7 @@ const twoFactorChallengeSchema = new Schema<ITwoFactorChallenge>({
     default: null,
     maxlength: 300,
   },
+  attempts: { type: Number, default: 0 },
   expiresAt: {
     type: Date,
     required: true,

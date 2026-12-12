@@ -307,6 +307,24 @@ export const pushSync = async (
           clientId: event.entityId,
         })
 
+        // Someone else's private record: answer as if it isn't here at all,
+        // so a member who learns its id still can't change or delete it.
+        if (
+          existing &&
+          existing.payload.visibility === 'PRIVATE' &&
+          existing.payload.createdBy &&
+          String(existing.payload.createdBy) !== userId
+        ) {
+          results.push({ eventId: event.id, status: 'rejected', message: 'Record not found' })
+          continue
+        }
+
+        // A new record is always by the person sending it: never let a
+        // device claim it was made by another member.
+        if (!existing && !isDelete && 'createdBy' in payload) {
+          payload.createdBy = userId
+        }
+
         let status: PushResultStatus = 'applied'
         // The record as it was, for "what changed" in Activity.
         const before = existing ? { ...existing.payload } : null

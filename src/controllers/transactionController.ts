@@ -198,7 +198,9 @@ export const createTransaction = async (
     // with the same name (Product Spec §10, §38). Snapshot the name so history
     // never changes when a category is renamed.
     let categoryId: string | null = data.categoryId ?? null
-    let categoryName: string | null = await categoryNameById(categoryId)
+    let categoryName: string | null = await categoryNameById(categoryId, spaceId)
+    // Not one of this Finance's categories: drop it.
+    if (categoryId && !categoryName) categoryId = null
     if (!categoryName && data.type === 'EXPENSE') {
       const suggestion = await suggestForName(spaceId, data.title)
       categoryId = suggestion?.categoryId ?? null
@@ -307,10 +309,10 @@ export const updateTransaction = async (
       txn.visibility = data.visibility
     }
     if (data.categoryId !== undefined) {
-      txn.categoryId = data.categoryId
-        ? new mongoose.Types.ObjectId(data.categoryId)
-        : null
-      txn.categoryName = await categoryNameById(data.categoryId)
+      const name = await categoryNameById(data.categoryId, txn.spaceId)
+      // Not one of this Finance's categories: leave the record uncategorized.
+      txn.categoryId = data.categoryId && name ? new mongoose.Types.ObjectId(data.categoryId) : null
+      txn.categoryName = name
     }
 
     const nextAccountId = data.accountId ?? String(txn.accountId)

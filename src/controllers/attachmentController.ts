@@ -171,21 +171,36 @@ export const uploadAttachment = async (
 }
 
 /** GET /api/spaces/:spaceId/attachments?entityType=&entityId= */
+/**
+ * Ids of records in this Finance that are someone else's PRIVATE records.
+ * Their receipts are as private as the records: never listed, opened or
+ * removed by anyone but the person who made the record.
+ */
+const othersPrivateIds = async (spaceId: mongoose.Types.ObjectId, userId: string): Promise<string[]> => {
+  const [synced, txns] = await Promise.all([
+    SyncRecord.find({ spaceId, 'payload.visibility': 'PRIVATE', 'payload.createdBy': { $ne: userId } }).select('clientId'),
+    Transaction.find({ spaceId, visibility: 'PRIVATE', createdBy: { $ne: userId } }).select('_id'),
+  ])
+  return [...synced.map((r) => r.clientId), ...txns.map((t) => String(t._id))]
+}
+
 export const listAttachments = async (
   req: SpaceRequest,
   res: Response,
   next: NextFunction,
 ) => {
   try {
+    const hidden = await othersPrivateIds(req.space!._id, req.user!.id)
     const filter: Record<string, unknown> = {
       spaceId: req.space!._id,
       deletedAt: null,
+      entityId: { $nin: hidden },
     }
     if (typeof req.query.entityType === 'string') {
       filter.entityType = req.query.entityType
     }
     if (typeof req.query.entityId === 'string' && req.query.entityId.length <= 120) {
-      filter.entityId = req.query.entityId
+      filter.entityId = hidden.includes(req.query.entityId) ? { $in: [] } : req.query.entityId
     }
 
     const attachments = await Attachment.find(filter).sort({
@@ -216,6 +231,7 @@ export const downloadAttachment = async (
       _id: objectId(req.params.attachmentId),
       spaceId: req.space!._id,
       deletedAt: null,
+      entityId: { $nin: await othersPrivateIds(req.space!._id, req.user!.id) },
     })
 
     if (!attachment) {
@@ -243,6 +259,7 @@ export const deleteAttachment = async (
       _id: objectId(req.params.attachmentId),
       spaceId: req.space!._id,
       deletedAt: null,
+      entityId: { $nin: await othersPrivateIds(req.space!._id, req.user!.id) },
     })
 
     if (!attachment) {

@@ -316,7 +316,7 @@ export const deleteUser = async (req: AuthRequest, res: Response, next: NextFunc
   }
 }
 
-const BADGE_LABEL: Record<string, string> = { FICO_OWNER: 'Fico Owner', BETA_TESTER: 'Beta tester' }
+const BADGE_LABEL: Record<string, string> = { FICO_OWNER: 'Fico Owner', BETA_TESTER: 'Beta tester', OPEN_BETA: 'Open beta' }
 
 /**
  * POST /api/admin/users/:userId/badges { badge, on } — give or take away a
@@ -326,7 +326,7 @@ const BADGE_LABEL: Record<string, string> = { FICO_OWNER: 'Fico Owner', BETA_TES
  */
 export const setUserBadge = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const parsed = z.object({ badge: z.enum(['FICO_OWNER', 'BETA_TESTER']), on: z.boolean() }).safeParse(req.body)
+    const parsed = z.object({ badge: z.enum(['FICO_OWNER', 'BETA_TESTER', 'OPEN_BETA']), on: z.boolean() }).safeParse(req.body)
     if (!parsed.success) return res.status(400).json({ success: false, message: 'Pick a badge' })
     const { badge, on } = parsed.data
 
@@ -362,9 +362,9 @@ export const setUserBadge = async (req: AuthRequest, res: Response, next: NextFu
         kind: 'BADGE',
         title: `You’ve got a new badge: ${BADGE_LABEL[badge]}`,
         body:
-          badge === 'BETA_TESTER'
-            ? 'Thank you for helping test Fico! Your Beta tester badge now shows on your profile.'
-            : 'Your Fico Owner badge now shows on your profile.',
+          badge === 'FICO_OWNER'
+            ? 'Your Fico Owner badge now shows on your profile.'
+            : `Thank you for helping test Fico! Your ${BADGE_LABEL[badge]} badge now shows on your profile.`,
         senderName: 'Fico Admin Team',
         senderId: req.user!.id,
         popup: true,

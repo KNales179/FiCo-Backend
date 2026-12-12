@@ -345,7 +345,7 @@ export const completeShoppingList = async (
 
       // Learn the item: profile + category snapshot + price history (§9, §10).
       const profile = await resolveItemProfile(spaceId, item.name)
-      const categoryName = await categoryNameById(profile.categoryId)
+      const categoryName = await categoryNameById(profile.categoryId, spaceId)
 
       const txn = await Transaction.create({
         spaceId,

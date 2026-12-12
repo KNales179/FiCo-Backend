@@ -1,7 +1,7 @@
 import crypto from 'crypto'
 import { Request, Response, NextFunction } from 'express'
 import User, { displayBadges } from '../models/User.js'
-import { claimInvite, findUsableInvite, inviteProblem, INVITE_REQUIRED_MESSAGE } from '../services/inviteCodeService.js'
+import { clearLoginFailures, isLoginLocked, lockedResponse, recordLoginFailure } from '../services/loginGuard.js'
 import Session from '../models/Session.js'
 import TwoFactorChallenge from '../models/TwoFactorChallenge.js'
 import Membership from '../models/Membership.js'
@@ -55,6 +55,8 @@ const SESSION_DURATION_DAYS =
   // changes are kept on the device and sync after they sign back in.
   Number(process.env.SESSION_DURATION_DAYS) || 30
 /** How long a password-checked-out-but-2FA-pending login stays valid. */
+/** Wrong two-step codes allowed on one sign-in attempt before it's cancelled. */
+const MAX_CODE_ATTEMPTS = 5
 const TWO_FACTOR_CHALLENGE_MINUTES = 5
 const EMAIL_VERIFICATION_HOURS = 24
 const PASSWORD_RESET_MINUTES = 60
@@ -153,7 +155,7 @@ export const register = async (
       })
     }
 
-    const { username, email, password, deviceId, inviteCode } = result.data
+    const { username, email, password, deviceId } = result.data
     // registerSchema requires this to be the literal `true` — reaching here
     // means it was actually agreed to, not just present.
 
@@ -179,18 +181,6 @@ export const register = async (
       })
     }
 
-    // Invite-only: an unused code from a Fico admin, or no account.
-    const invite = await findUsableInvite(inviteCode)
-    if (!invite) {
-      const problem = await inviteProblem(inviteCode)
-      return res.status(403).json({
-        success: false,
-        code: 'INVITE_REQUIRED',
-        message: problem,
-        errors: { inviteCode: [problem] },
-      })
-    }
-
     const passwordHash = await hashPassword(password)
 
     const user = await User.create({
@@ -199,20 +189,9 @@ export const register = async (
       passwordHash,
       status: 'ACTIVE',
       termsAcceptedAt: new Date(),
-      // Everyone joining with a code is helping test Fico.
-      badges: ['BETA_TESTER'],
+      // Sign-up is open to everyone now; everyone joining is part of the open beta.
+      badges: ['OPEN_BETA'],
     })
-
-    if (!(await claimInvite(invite, user.id))) {
-      // Someone used the same code a moment earlier.
-      await User.deleteOne({ _id: user._id })
-      return res.status(403).json({
-        success: false,
-        code: 'INVITE_REQUIRED',
-        message: 'That invite code was just used — ask for a new one',
-        errors: { inviteCode: ['That invite code was just used — ask for a new one'] },
-      })
-    }
 
     await createPersonalSpace(user.id)
     await consumePendingInvitations(user.id, normalizedEmail)
@@ -275,6 +254,13 @@ export const login = async (
       user?.passwordHash ?? (await getDummyHash()),
     )
 
+    // Too many wrong tries lately: no sign-in at all for a while, even with
+    // the right password, so guessing gains nothing.
+    if (user && isLoginLocked(user)) {
+      return res.status(429).json(lockedResponse(user))
+    }
+    if (user && !passwordValid) await recordLoginFailure(user._id)
+
     // Only once the password is right does Fico say *why* an account can't
     // sign in — never to someone guessing.
     if (user && passwordValid && isRestricted(user.restriction)) {
@@ -304,6 +290,7 @@ export const login = async (
     // The password checked out — anyone who turned 2FA on (it's optional,
     // for every account) still needs a code before a session is issued.
     if (user.totpEnabled) {
+      // The wrong-tries count stays until the code is right too.
       const pendingToken = generateSessionId()
       const expiresAt = new Date(
         Date.now() + TWO_FACTOR_CHALLENGE_MINUTES * 60 * 1000,
@@ -322,6 +309,8 @@ export const login = async (
         message: 'Enter your authenticator code to finish signing in',
       })
     }
+
+    await clearLoginFailures(user)
 
     const { expiresAt } = await createSession(
       user.id,
@@ -375,6 +364,11 @@ export const verifyTwoFactorLogin = async (
       '+totpSecret +totpBackupCodeHashes',
     )
 
+    if (isLoginLocked(user ?? {})) {
+      await challenge.deleteOne()
+      return res.status(429).json(lockedResponse(user!))
+    }
+
     if (!user || user.status !== 'ACTIVE' || !user.totpEnabled || !user.totpSecret) {
       await challenge.deleteOne()
       return res.status(401).json({
@@ -396,11 +390,21 @@ export const verifyTwoFactorLogin = async (
     }
 
     if (!validTotp && !usedBackupCodeHash) {
+      await recordLoginFailure(user._id)
+      // A few wrong codes and this sign-in attempt is over: start again
+      // from the password.
+      challenge.attempts = (challenge.attempts ?? 0) + 1
+      if (challenge.attempts >= MAX_CODE_ATTEMPTS) {
+        await challenge.deleteOne()
+        return res.status(401).json({ success: false, message: 'Too many wrong codes — sign in again' })
+      }
+      await challenge.save()
       return res.status(401).json({
         success: false,
         message: 'Invalid code',
       })
     }
+    await clearLoginFailures(user)
 
     // Single-use: the challenge is spent either way, and a backup code
     // that was just used comes off the list permanently.
@@ -1109,7 +1113,7 @@ export const googleAuth = async (req: Request, res: Response, next: NextFunction
     if (!result.success) {
       return res.status(400).json({ success: false, message: 'Invalid Google sign-in request' })
     }
-    const { credential, termsAccepted, deviceId, inviteCode } = result.data
+    const { credential, termsAccepted, deviceId } = result.data
 
     let payload
     try {
@@ -1148,19 +1152,8 @@ export const googleAuth = async (req: Request, res: Response, next: NextFunction
           message: 'Please agree to the Terms & Conditions and Privacy Policy to create an account',
         })
       }
-      // Invite-only: a brand-new account needs an unused code.
-      const invite = await findUsableInvite(inviteCode)
-      if (!invite) {
-        return res.status(403).json({
-          success: false,
-          code: 'INVITE_REQUIRED',
-          message: inviteCode
-            ? await inviteProblem(inviteCode)
-            : `${INVITE_REQUIRED_MESSAGE} Enter your code on the Create account page, then continue with Google.`,
-        })
-      }
       user = await User.create({
-        badges: ['BETA_TESTER'],
+        badges: ['OPEN_BETA'],
         username: await usernameFromGoogle(payload.given_name || payload.name, email),
         email,
         // A Google-only account has no password; this random hash can't be
@@ -1172,14 +1165,6 @@ export const googleAuth = async (req: Request, res: Response, next: NextFunction
         status: 'ACTIVE',
         termsAcceptedAt: new Date(),
       })
-      if (!(await claimInvite(invite, user.id))) {
-        await User.deleteOne({ _id: user._id })
-        return res.status(403).json({
-          success: false,
-          code: 'INVITE_REQUIRED',
-          message: 'That invite code was just used — ask for a new one',
-        })
-      }
       await createPersonalSpace(user.id)
       await consumePendingInvitations(user.id, email)
     }

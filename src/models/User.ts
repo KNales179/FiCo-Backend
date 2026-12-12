@@ -2,8 +2,13 @@ import mongoose, { Document, Schema } from 'mongoose'
 
 export type UserRole = 'ADMIN' | 'USER'
 
-/** Badges the Fico team can give (more planned: VIP, VIP+, Business…). */
-export type StoredBadge = 'FICO_OWNER' | 'BETA_TESTER'
+/**
+ * Badges the Fico team can give (more planned: VIP, VIP+, Business…).
+ * BETA_TESTER: joined during the invite-only beta. OPEN_BETA: joined once
+ * sign-up opened to everyone (2.21.0), given automatically on sign-up.
+ */
+export type StoredBadge = 'FICO_OWNER' | 'BETA_TESTER' | 'OPEN_BETA'
+export const STORED_BADGES: StoredBadge[] = ['FICO_OWNER', 'BETA_TESTER', 'OPEN_BETA']
 export type Badge = StoredBadge | 'FICO_ADMIN'
 
 /** What a person's profile shows: their granted badges, plus Fico Admin for admins. */
@@ -12,6 +17,7 @@ export const displayBadges = (user: { badges?: string[] | null; role?: string })
   if (user.badges?.includes('FICO_OWNER')) out.push('FICO_OWNER')
   if (user.role === 'ADMIN') out.push('FICO_ADMIN')
   if (user.badges?.includes('BETA_TESTER')) out.push('BETA_TESTER')
+  if (user.badges?.includes('OPEN_BETA')) out.push('OPEN_BETA')
   return out
 }
 
@@ -32,6 +38,10 @@ export interface IUser extends Document {
   /** Badges granted by the Fico team (shown on the person's profile).
    *  "Fico Admin" isn't stored — it shows for anyone with the admin role. */
   badges: StoredBadge[]
+  /** Wrong passwords / two-step codes in a row (see services/loginGuard). */
+  loginFailures: number
+  /** Sign-in is paused until then, after too many wrong tries. */
+  loginLockedUntil: Date | null
   /** Set by an admin: can't sign in until `until` (null = until lifted). */
   restriction?: {
     reason: string
@@ -152,9 +162,12 @@ const userSchema = new Schema<IUser>(
     },
 
     badges: {
-      type: [{ type: String, enum: ['FICO_OWNER', 'BETA_TESTER'] }],
+      type: [{ type: String, enum: STORED_BADGES }],
       default: [],
     },
+
+    loginFailures: { type: Number, default: 0 },
+    loginLockedUntil: { type: Date, default: null },
 
     restriction: {
       type: new Schema(
